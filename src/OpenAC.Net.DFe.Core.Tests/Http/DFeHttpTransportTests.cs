@@ -75,17 +75,24 @@ public class DFeHttpTransportTests
     }
 
     [Test]
+#pragma warning disable SYSLIB0014 // Verifica que o transporte não altera a configuração TLS global legada.
     public async Task TimeoutUsesTheWholeTimeSpanAndDoesNotChangeGlobalTls()
     {
         using var server = new LocalServer(_ => 200, TimeSpan.FromMilliseconds(1100));
-        var config = new HttpTestConfiguration();
-        config.WebServices.TimeOut = TimeSpan.FromMilliseconds(1800);
+        var config = new HttpTestConfiguration
+        {
+            WebServices =
+            {
+                TimeOut = TimeSpan.FromMilliseconds(1800)
+            }
+        };
         var originalProtocols = ServicePointManager.SecurityProtocol;
         using var request = new HttpRequestMessage(HttpMethod.Get, server.Url);
         using var response = await DFeHttpTransport.Instance.SendAsync(request, new(config.WebServices));
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(ServicePointManager.SecurityProtocol).IsEqualTo(originalProtocols);
     }
+#pragma warning restore SYSLIB0014
 
     [Test]
     public async Task TimeoutCancelsResponseRead()
@@ -114,6 +121,25 @@ public class DFeHttpTransportTests
         var requests = server.Requests.ToArray();
         await Assert.That(requests[1]).Contains("Cookie: tenant=anterior");
         await Assert.That(requests[2].Contains("Cookie:", StringComparison.OrdinalIgnoreCase)).IsFalse();
+    }
+
+    [Test]
+    public async Task CookiesStayInsideTheTenantPool()
+    {
+        using var server = new LocalServer(_ => 200);
+        var config = new HttpTestConfiguration();
+        foreach (var tenant in new[] { "empresa-a", "empresa-b", "empresa-a" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, server.Url);
+            using var response = await DFeHttpTransport.Instance.SendAsync(request,
+                new(config.WebServices) { TenantId = tenant, UseCookies = true });
+        }
+
+        var requests = server.Requests.ToArray();
+        await Assert.That(requests.Length).IsEqualTo(3);
+        await Assert.That(requests[0].Contains("Cookie:", StringComparison.OrdinalIgnoreCase)).IsFalse();
+        await Assert.That(requests[1].Contains("Cookie:", StringComparison.OrdinalIgnoreCase)).IsFalse();
+        await Assert.That(requests[2]).Contains("Cookie: tenant=anterior");
     }
 
     [Test]
